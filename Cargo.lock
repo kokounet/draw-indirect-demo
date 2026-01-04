@@ -476,6 +476,7 @@ name = "draw-indirect"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "chrono",
  "env_logger",
  "log",
