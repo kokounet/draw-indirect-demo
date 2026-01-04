@@ -1,14 +1,18 @@
+mod mesh;
+
 use std::mem::size_of;
 use std::sync::Arc;
 
+use bytemuck::cast_slice;
+use glam::{vec3, Mat4};
 use log::info;
-
-use bytemuck::{cast_slice, Pod, Zeroable};
 use wgpu::{
-    util::DeviceExt, BindGroup, BindingType, Buffer, BufferBindingType, Device, Queue,
-    RenderPipeline, ShaderStages, Surface,
+    util::DeviceExt, wgt::DrawIndexedIndirectArgs, BindGroup, BindingType, Buffer,
+    BufferBindingType, Device, Queue, RenderPipeline, ShaderStages, Surface,
 };
 use winit::{dpi::PhysicalSize, window::Window};
+
+use mesh::{Quad, Vertex};
 
 pub struct State {
     window: Arc<Window>,
@@ -21,32 +25,8 @@ pub struct State {
     pipeline: RenderPipeline,
     vertex_buffer: Buffer,
     index_buffer: Buffer,
-    num_indices: u32,
     indirect_buffer: Buffer,
     bind_group: BindGroup,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct Vertex {
-    pub position: [f32; 2],
-    pub color: [f32; 3],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct ModelMatrix {
-    pub mat: [f32; 16],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-pub struct DrawIndexedIndirect {
-    pub index_count: u32,
-    pub instance_count: u32,
-    pub first_index: u32,
-    pub base_vertex: i32,
-    pub first_instance: u32,
 }
 
 impl State {
@@ -110,12 +90,12 @@ impl State {
                 wgpu::VertexAttribute {
                     offset: 0,
                     shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
                 wgpu::VertexAttribute {
-                    offset: 8,
+                    offset: 16,
                     shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x3,
+                    format: wgpu::VertexFormat::Float32x4,
                 },
             ],
         };
@@ -146,44 +126,37 @@ impl State {
             cache: None,
         });
 
-        let vertex_data = [
-            Vertex {
-                position: [-0.5, -0.5],
-                color: [1.0, 0.0, 0.0],
-            },
-            Vertex {
-                position: [0.5, -0.5],
-                color: [0.0, 1.0, 0.0],
-            },
-            Vertex {
-                position: [0.5, 0.5],
-                color: [0.0, 0.0, 1.0],
-            },
-            Vertex {
-                position: [-0.5, 0.5],
-                color: [1.0, 1.0, 0.0],
-            },
-        ];
-
-        let index_data: [u16; 6] = [0, 1, 2, 2, 3, 0];
+        let quad = Quad::new();
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertex_buffer"),
-            contents: cast_slice(&vertex_data),
+            contents: cast_slice(&quad.vertex_buffer),
             usage: wgpu::BufferUsages::VERTEX,
         });
 
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("index_buffer"),
-            contents: cast_slice(&index_data),
+            contents: cast_slice(&quad.index_buffer),
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let num_indices = index_data.len() as u32;
+        let transforms = (0..10)
+            .map(|i| {
+                let angle = (i as f32) * 0.3;
+                let translation = 0.05 * i as f32 * vec3(angle.cos(), angle.sin(), 0.0);
+                Mat4::from_translation(translation)
+            })
+            .collect::<Vec<Mat4>>();
 
-        let indirect = DrawIndexedIndirect {
+        let models_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("models_buffer"),
+            contents: cast_slice(&transforms),
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let indirect = DrawIndexedIndirectArgs {
             index_count: 6,
-            instance_count: 2,
+            instance_count: transforms.len() as u32,
             first_index: 0,
             base_vertex: 0,
             first_instance: 0,
@@ -193,26 +166,6 @@ impl State {
             label: Some("indirect_buffer"),
             contents: cast_slice(&[indirect]),
             usage: wgpu::BufferUsages::INDIRECT,
-        });
-
-        let mat0 = ModelMatrix {
-            mat: [
-                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-            ],
-        };
-
-        let mat1 = ModelMatrix {
-            mat: [
-                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.8, 0.0, 0.0, 1.0,
-            ],
-        };
-
-        let models = [mat0, mat1];
-
-        let models_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("models_buffer"),
-            contents: cast_slice(&models),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -238,7 +191,6 @@ impl State {
             pipeline,
             vertex_buffer,
             index_buffer,
-            num_indices,
             indirect_buffer,
             bind_group,
         };
