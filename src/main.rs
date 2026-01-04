@@ -23,6 +23,8 @@ struct State {
     index_buffer: wgpu::Buffer,
     num_indices: u32,
     indirect_buffer: wgpu::Buffer,
+    // Bind group carrying per-mesh model matrices
+    bind_group: wgpu::BindGroup,
 }
 
 impl State {
@@ -57,10 +59,26 @@ impl State {
             source: wgpu::ShaderSource::Wgsl(include_str!("../assets/shader.wgsl").into()),
         });
 
-        // Pipeline layout (no bindings needed for this simple example)
+        // Create a bind group layout for a readonly storage buffer (models)
+        let models_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("models_bind_group_layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            });
+
+        // Pipeline layout includes the models bind group layout
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pipeline_layout"),
-            bind_group_layouts: &[],
+            bind_group_layouts: &[&models_bind_group_layout],
             immediate_size: 0,
         });
 
@@ -149,9 +167,11 @@ impl State {
         let num_indices = index_data.len() as u32;
 
         // Create an indirect draw buffer: [index_count, instance_count, first_index, base_vertex (i32), first_instance]
+        // We'll draw 2 instances in a single indirect draw call so that each instance
+        // can index a different model matrix in the SSBO.
         let mut indirect_bytes: Vec<u8> = Vec::with_capacity(5 * 4);
         indirect_bytes.extend(&6u32.to_le_bytes()); // index_count
-        indirect_bytes.extend(&1u32.to_le_bytes()); // instance_count
+        indirect_bytes.extend(&2u32.to_le_bytes()); // instance_count (draw 2 instances)
         indirect_bytes.extend(&0u32.to_le_bytes()); // first_index
         indirect_bytes.extend(&(0i32.to_le_bytes())); // base_vertex
         indirect_bytes.extend(&0u32.to_le_bytes()); // first_instance
@@ -160,6 +180,43 @@ impl State {
             label: Some("indirect_buffer"),
             contents: &indirect_bytes,
             usage: wgpu::BufferUsages::INDIRECT,
+        });
+
+        // Prepare a models buffer with two 4x4 matrices (column-major):
+        // - first: identity
+        // - second: translate +0.8 on X so the second instance is offset
+        let mat0: [f32; 16] = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let mat1: [f32; 16] = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.8, 0.0, 0.0, 1.0,
+        ];
+
+        let mut models_bytes: Vec<u8> = Vec::with_capacity(16 * 4 * 2);
+        for f in &mat0 {
+            models_bytes.extend(&f.to_le_bytes());
+        }
+        for f in &mat1 {
+            models_bytes.extend(&f.to_le_bytes());
+        }
+
+        let models_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("models_buffer"),
+            contents: &models_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("models_bind_group"),
+            layout: &models_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &models_buffer,
+                    offset: 0,
+                    size: None,
+                }),
+            }],
         });
 
         let state = State {
@@ -174,6 +231,7 @@ impl State {
             index_buffer,
             num_indices,
             indirect_buffer,
+            bind_group,
         };
 
         // Configure surface for the first time
@@ -284,7 +342,8 @@ impl State {
             renderpass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             renderpass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
 
-            // Issue an indirect indexed draw using the prepared indirect buffer
+            // Bind models storage buffer and issue an indirect indexed draw
+            renderpass.set_bind_group(0, &self.bind_group, &[]);
             renderpass.draw_indexed_indirect(&self.indirect_buffer, 0);
         }
 

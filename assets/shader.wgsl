@@ -8,10 +8,16 @@ struct VertexOutput {
     @location(0) v_color: vec3<f32>,
 };
 
+// Storage buffer containing an array of model matrices. Each draw/instance
+// will index into this array using the built-in instance index.
+@group(0) @binding(0)
+var<storage, read> models: array<mat4x4<f32>>;
+
 @vertex
-fn vs_main(in: VertexInput) -> VertexOutput {
+fn vs_main(in: VertexInput, @builtin(instance_index) instance_idx: u32) -> VertexOutput {
     var out: VertexOutput;
-    out.Position = vec4<f32>(in.position, 0.0, 1.0);
+    let model = models[instance_idx];
+    out.Position = model * vec4<f32>(in.position, 0.0, 1.0);
     out.v_color = in.color;
     return out;
 }
