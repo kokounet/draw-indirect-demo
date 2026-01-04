@@ -1,0 +1,8 @@
+[package]
+name = "draw-indirect"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+winit = "0.30.0"
+wgpu = "0.20.0"
